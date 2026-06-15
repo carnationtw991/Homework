@@ -1,0 +1,1419 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>作業清點+訂正小幫手 💜</title>
+  
+  <!-- 引入 Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  
+  <!-- 引入 React 與 ReactDOM -->
+  <script src="https://unpkg.com/react@18/umd/react.production.min.js" crossorigin></script>
+  <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js" crossorigin></script>
+  
+  <!-- 引入最新版 Babel 轉換器 (用於在瀏覽器中編譯 JSX) -->
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+  
+  <!-- 引入 Lucide 圖標庫 -->
+  <script src="https://unpkg.com/lucide@latest"></script>
+
+  <style>
+    /* 全域滾動條隱藏與美化樣式 */
+    .no-scrollbar::-webkit-scrollbar { display: none; }
+    .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+    .tabular-nums { font-variant-numeric: tabular-nums; }
+    .animate-spin-slow { animation: spin 8s linear infinite; }
+    @keyframes spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+
+    .rose-scrollbar { scrollbar-width: thin; scrollbar-color: #fda4af transparent; }
+    .rose-scrollbar::-webkit-scrollbar { width: 8px; height: 8px; }
+    .rose-scrollbar::-webkit-scrollbar-track { background: transparent; }
+    .rose-scrollbar::-webkit-scrollbar-thumb { background-color: #fda4af; border-radius: 20px; border: 2px solid transparent; background-clip: padding-box; }
+    .rose-scrollbar::-webkit-scrollbar-thumb:hover { background-color: #fb7185; }
+
+    .orange-scrollbar { scrollbar-width: thin; scrollbar-color: #fdba74 transparent; }
+    .orange-scrollbar::-webkit-scrollbar { width: 8px; height: 8px; }
+    .orange-scrollbar::-webkit-scrollbar-track { background: transparent; }
+    .orange-scrollbar::-webkit-scrollbar-thumb { background-color: #fdba74; border-radius: 20px; border: 2px solid transparent; background-clip: padding-box; }
+    .orange-scrollbar::-webkit-scrollbar-thumb:hover { background-color: #fb923c; }
+
+    .violet-scrollbar { scrollbar-width: thin; scrollbar-color: #d8b4fe transparent; }
+    .violet-scrollbar::-webkit-scrollbar { width: 8px; height: 8px; }
+    .violet-scrollbar::-webkit-scrollbar-track { background: transparent; }
+    .violet-scrollbar::-webkit-scrollbar-thumb { background-color: #d8b4fe; border-radius: 20px; border: 2px solid transparent; background-clip: padding-box; }
+    .violet-scrollbar::-webkit-scrollbar-thumb:hover { background-color: #c084fc; }
+  </style>
+</head>
+<body class="bg-[#F5F3FF] font-sans selection:bg-violet-200 overflow-hidden">
+  <div id="root"></div>
+
+  <!-- 主程式邏輯 -->
+  <script type="text/babel">
+    const { useState, useEffect, useRef } = React;
+
+    // 定義 Icon 元件包裝器，負責渲染 Lucide 圖標
+    const Icon = ({ name, size = 24, className = '', ...props }) => {
+      const iconRef = useRef(null);
+      useEffect(() => {
+        if (iconRef.current) {
+          iconRef.current.innerHTML = ''; // 清除舊圖標
+          lucide.createIcons({
+            icons: { [name]: true },
+            attrs: {
+              class: className,
+              width: size,
+              height: size,
+              ...props
+            },
+            nameAttr: 'data-lucide',
+            root: iconRef.current
+          });
+        }
+      }, [name, size, className, props]);
+      return <span ref={iconRef} data-lucide={name}></span>;
+    };
+
+    function App() {
+      // --- 系統啟動防護網 ---
+      const [isReady, setIsReady] = useState(false);
+
+      // --- 狀態初始化 ---
+      const [classes, setClasses] = useState([{ id: 'default', name: '預設班級' }]);
+      const [activeClassId, setActiveClassId] = useState('default');
+      const [isAddingClass, setIsAddingClass] = useState(false);
+      const [newClassName, setNewClassName] = useState('');
+
+      const [assignments, setAssignments] = useState([]);
+      const [activeDate, setActiveDate] = useState(null);
+      const [view, setView] = useState('setup');
+
+      const [missingViewMode, setMissingViewMode] = useState('by-assignment');
+      const [correctionViewMode, setCorrectionViewMode] = useState('by-assignment');
+      const [assignmentModes, setAssignmentModes] = useState({});
+      const [deleteConfirmId, setDeleteConfirmId] = useState(null);
+      const [editingTitleId, setEditingTitleId] = useState(null);
+      const [editTitleValue, setEditTitleValue] = useState('');
+      const [autoDeletePromptId, setAutoDeletePromptId] = useState(null);
+
+      const [setupData, setSetupData] = useState({
+        name: '',
+        date: new Date().toISOString().slice(0, 10),
+        totalStudents: 30,
+        missingNumbersStr: '',
+        targetTimeStr: ''
+      });
+      
+      const [toast, setToast] = useState('');
+      const [now, setNow] = useState(new Date());
+      
+      // 用於觸發匯入的隱藏 input
+      const fileInputRef = useRef(null);
+
+      const currentClassAssignments = assignments.filter(a => (a.classId || 'default') === activeClassId);
+
+      // --- Effects ---
+      useEffect(() => {
+        const initTimer = setTimeout(() => {
+          setIsReady(true);
+        }, 300);
+        return () => clearTimeout(initTimer);
+      }, []);
+
+      useEffect(() => {
+        const timer = setInterval(() => setNow(new Date()), 1000);
+        return () => clearInterval(timer);
+      }, []);
+
+      useEffect(() => {
+        if (toast) {
+          const timer = setTimeout(() => setToast(''), 3000);
+          return () => clearTimeout(timer);
+        }
+      }, [toast]);
+
+      useEffect(() => {
+        let needUpdate = false;
+        const updatedAssignments = assignments.map(a => {
+          const activeStatuses = Object.values(a.statuses)
+            .map(getNormStatus)
+            .filter(s => !s.isEmpty);
+          
+          const isFullyCompleted = activeStatuses.length > 0 && activeStatuses.every(s => s.correction === 'completed');
+          const isCurrentClass = (a.classId || 'default') === activeClassId;
+
+          if (isFullyCompleted && !a.promptedDelete && isCurrentClass) {
+            setAutoDeletePromptId(a.id);
+            needUpdate = true;
+            return { ...a, promptedDelete: true };
+          } else if (!isFullyCompleted && a.promptedDelete) {
+            needUpdate = true;
+            return { ...a, promptedDelete: false };
+          }
+          return a;
+        });
+
+        if (needUpdate) {
+          setAssignments(updatedAssignments);
+        }
+      }, [assignments, activeClassId]);
+
+      // --- 輔助函式 ---
+      const showToast = (msg) => setToast(msg);
+
+      const formatCountdown = (totalSeconds) => {
+        if (totalSeconds === null || totalSeconds === undefined) return '--:--';
+        const h = Math.floor(totalSeconds / 3600);
+        const m = Math.floor((totalSeconds % 3600) / 60);
+        const s = totalSeconds % 60;
+        return h > 0 
+          ? `${h}:${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`
+          : `${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`;
+      };
+
+      const formatClock = (date) => {
+        return date.toLocaleTimeString('zh-TW', { hour12: false });
+      };
+
+      const parseMissingNumbers = (str) => {
+        if (!str) return [];
+        return str.split(/[，,、\s]+/).map(s => parseInt(s.trim(), 10)).filter(n => !isNaN(n) && n > 0);
+      };
+
+      const getNormStatus = (status) => {
+        if (typeof status === 'string') {
+          return { 
+            isEmpty: status === 'missing', 
+            collection: 'submitted', 
+            correction: status === 'missing' ? 'pending' : status 
+          };
+        }
+        return status;
+      };
+
+      const formatTabDate = (dateStr) => {
+        if (!dateStr) return '未分類';
+        const [y, m, d] = dateStr.split('-');
+        return `${parseInt(m)}月${parseInt(d)}日`;
+      };
+
+      // --- 核心邏輯 ---
+      const handleAddClass = () => {
+        if (!newClassName.trim()) return;
+        const newId = 'class_' + Date.now();
+        setClasses(prev => [...prev, { id: newId, name: newClassName.trim() }]);
+        setActiveClassId(newId);
+        setIsAddingClass(false);
+        setNewClassName('');
+        setView('setup');
+        setActiveDate(null);
+        showToast('🏫 新班級建立成功！');
+      };
+
+      const handleStartAssignment = (e) => {
+        e.preventDefault();
+        if (!setupData.name.trim() || setupData.totalStudents <= 0 || !setupData.date) return;
+        const missingNums = parseMissingNumbers(setupData.missingNumbersStr);
+        const initialStatuses = {};
+        for (let i = 1; i <= setupData.totalStudents; i++) {
+          initialStatuses[i] = {
+            isEmpty: missingNums.includes(i),
+            collection: 'unsubmitted',
+            correction: 'pending'    
+          };
+        }
+        let targetTimestamp = null;
+        if (setupData.targetTimeStr) {
+          const [hours, minutes] = setupData.targetTimeStr.split(':').map(Number);
+          const targetDate = new Date(setupData.date);
+          targetDate.setHours(hours, minutes, 0, 0);
+          targetTimestamp = targetDate.getTime();
+        }
+        const newAssignment = {
+          id: Date.now(),
+          classId: activeClassId,
+          name: setupData.name,
+          date: setupData.date,
+          totalStudents: setupData.totalStudents,
+          statuses: initialStatuses,
+          targetTimeStr: setupData.targetTimeStr || null,
+          targetTimestamp: targetTimestamp,
+          collectionCycle: 'default'
+        };
+        setAssignments(prev => [...prev, newAssignment]);
+        setActiveDate(setupData.date);
+        setAssignmentModes(prev => ({ ...prev, [newAssignment.id]: 'collection' }));
+        setSetupData({ name: '', date: setupData.date, totalStudents: setupData.totalStudents, missingNumbersStr: setupData.missingNumbersStr, targetTimeStr: '' });
+        setView('dashboard');
+        showToast('✨ 新任務建立成功！');
+      };
+
+      const toggleStudentStatus = (assignId, num) => {
+        setAssignments(prev => prev.map(a => {
+          if (a.id === assignId) {
+            const normSt = getNormStatus(a.statuses[num]);
+            if (normSt.isEmpty) return a; 
+
+            let newSt = { ...normSt };
+            const currentMode = assignmentModes[assignId] || 'collection';
+
+            if (currentMode === 'collection') {
+              if (a.collectionCycle === 'all-submitted') {
+                if (newSt.collection === 'submitted') newSt.collection = 'unsubmitted';
+                else if (newSt.collection === 'unsubmitted') newSt.collection = 'late';
+                else newSt.collection = 'submitted';
+              } else {
+                if (newSt.collection === 'unsubmitted') newSt.collection = 'submitted';
+                else if (newSt.collection === 'submitted') newSt.collection = 'late';
+                else newSt.collection = 'unsubmitted';
+              }
+
+              if (newSt.collection === 'unsubmitted') {
+                newSt.correction = 'pending';
+              }
+            } else {
+              if (newSt.correction === 'pending') {
+                newSt.correction = 'completed';
+                if (newSt.collection === 'unsubmitted') {
+                  newSt.collection = 'late';
+                }
+              } else {
+                newSt.correction = 'pending';
+              }
+            }
+
+            return { ...a, statuses: { ...a.statuses, [num]: newSt } };
+          }
+          return a;
+        }));
+      };
+
+      const markAsLate = (assignId, num) => {
+        setAssignments(prev => prev.map(a => {
+          if (a.id === assignId) {
+            const st = getNormStatus(a.statuses[num]);
+            if (st && st.collection === 'unsubmitted') {
+              return { ...a, statuses: { ...a.statuses, [num]: { ...st, collection: 'late' } } }
+            }
+          }
+          return a;
+        }));
+        showToast(`✅ 已將 ${num} 號標記為「補交」`);
+      };
+
+      const markAsCompleted = (assignId, num) => {
+        setAssignments(prev => prev.map(a => {
+          if (a.id === assignId) {
+            const st = getNormStatus(a.statuses[num]);
+            if (st && st.correction === 'pending') {
+              return { ...a, statuses: { ...a.statuses, [num]: { ...st, correction: 'completed', collection: st.collection === 'unsubmitted' ? 'late' : st.collection } } }
+            }
+          }
+          return a;
+        }));
+        showToast(`🌟 已將 ${num} 號標記為「完成訂正」`);
+      };
+
+      const markAllAsCompleted = (assignId) => {
+        setAssignments(prev => prev.map(a => {
+          if (a.id === assignId) {
+            const newStatuses = { ...a.statuses };
+            Object.keys(newStatuses).forEach(num => {
+              const st = getNormStatus(newStatuses[num]);
+              if (!st.isEmpty && st.correction === 'pending') {
+                newStatuses[num] = {
+                  ...st, correction: 'completed', collection: st.collection === 'unsubmitted' ? 'late' : st.collection
+                };
+              }
+            });
+            return { ...a, statuses: newStatuses };
+          }
+          return a;
+        }));
+        showToast('🌟 已將全班標記為「完成訂正」');
+      };
+
+      const markAllAsSubmitted = (assignId) => {
+        setAssignments(prev => prev.map(a => {
+          if (a.id === assignId) {
+            const newStatuses = { ...a.statuses };
+            Object.keys(newStatuses).forEach(num => {
+              const st = getNormStatus(newStatuses[num]);
+              if (!st.isEmpty && st.collection !== 'submitted') {
+                newStatuses[num] = { ...st, collection: 'submitted' };
+              }
+            });
+            return { ...a, statuses: newStatuses, collectionCycle: 'all-submitted' };
+          }
+          return a;
+        }));
+        showToast('🌟 已將全班標記為「已交」');
+      };
+
+      const handleUpdateTitle = (assignId) => {
+        if (!editTitleValue.trim()) {
+          setEditingTitleId(null);
+          return;
+        }
+        setAssignments(prev => prev.map(a => 
+          a.id === assignId ? { ...a, name: editTitleValue.trim() } : a
+        ));
+        setEditingTitleId(null);
+        showToast('✅ 作業名稱已更新');
+      };
+
+      const confirmDeleteAssignment = () => {
+        if (!deleteConfirmId) return;
+        const updated = assignments.filter(a => a.id !== deleteConfirmId);
+        setAssignments(updated);
+        
+        const updatedCurrentClassAssignments = updated.filter(a => (a.classId || 'default') === activeClassId);
+        const deletedAssignment = assignments.find(a => a.id === deleteConfirmId);
+        const remainingOnDate = updatedCurrentClassAssignments.filter(a => a.date === deletedAssignment.date);
+
+        if (updatedCurrentClassAssignments.length > 0) {
+          if (remainingOnDate.length === 0) {
+            setActiveDate(updatedCurrentClassAssignments[updatedCurrentClassAssignments.length - 1].date);
+          }
+          if (view !== 'globalMissing' && view !== 'globalCorrection' && view !== 'summary') {
+            setView('dashboard');
+          }
+        } else {
+          setView('setup');
+          setActiveDate(null);
+        }
+        setDeleteConfirmId(null);
+        showToast('🗑️ 作業已刪除');
+      };
+
+      // 匯入 JSON 紀錄邏輯
+      const handleImportJSON = (e) => {
+        const file = e.target.files[0];
+        if (!file) return;
+        const reader = new FileReader();
+        reader.onload = (ev) => {
+          try {
+            const data = JSON.parse(ev.target.result);
+            
+            if (data.classes) {
+              const existingIds = new Set(classes.map(c => c.id));
+              const newClasses = data.classes.filter(c => !existingIds.has(c.id));
+              setClasses(prev => [...prev, ...newClasses]);
+            }
+
+            if (data.assignments) {
+              const processedAssignments = data.assignments.map(a => {
+                const activeSts = Object.values(a.statuses).map(getNormStatus).filter(s => !s.isEmpty);
+                const isFullyCompleted = activeSts.length > 0 && activeSts.every(s => s.correction === 'completed');
+                return { 
+                  ...a, 
+                  classId: a.classId || 'default',
+                  date: a.date || new Date(a.id).toISOString().slice(0, 10),
+                  promptedDelete: isFullyCompleted 
+                };
+              });
+              
+              // 避免重複匯入相同 ID
+              const existingAssignIds = new Set(assignments.map(a => a.id));
+              const newAssignments = processedAssignments.filter(a => !existingAssignIds.has(a.id));
+
+              setAssignments(prev => [...prev, ...newAssignments]);
+              
+              if (newAssignments.length > 0) { 
+                const importedClassId = newAssignments[0].classId;
+                setActiveClassId(importedClassId);
+                setActiveDate(newAssignments[0].date); 
+                setView('dashboard'); 
+              }
+            }
+            showToast('🌟 成功匯入 JSON 紀錄！');
+          } catch (err) {
+            showToast('❌ 匯入失敗，檔案格式錯誤');
+          }
+        };
+        reader.readAsText(file);
+        // 清空 input 值，允許使用者重複選取相同的檔案
+        e.target.value = '';
+      };
+
+      // 匯出 JSON 備份
+      const handleExportJSON = () => {
+        if (assignments.length === 0 && classes.length === 1) return;
+        const blob = new Blob([JSON.stringify({ classes, assignments }, null, 2)], { type: 'application/json' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `作業訂正紀錄備份_${new Date().toISOString().slice(0,10)}.json`;
+        a.click();
+        showToast('💾 JSON 備份已成功下載');
+      };
+
+      // 匯出 CSV 報表
+      const handleExportCSV = () => {
+        if (currentClassAssignments.length === 0) {
+          showToast('⚠️ 該班級目前沒有作業資料可匯出');
+          return;
+        }
+
+        let csvContent = '\uFEFF'; // 加入 BOM 以解決 Excel 中文亂碼問題
+        csvContent += '班級,作業名稱,作業日期,座號,繳交狀態,訂正狀態\n';
+
+        const currentClassName = classes.find(c => c.id === activeClassId)?.name || '預設班級';
+
+        currentClassAssignments.forEach(a => {
+          // 將有逗號的作業名稱或班級名稱做跳脫處理
+          const safeName = `"${a.name.replace(/"/g, '""')}"`;
+          const safeClass = `"${currentClassName.replace(/"/g, '""')}"`;
+          
+          // 按座號由小到大排序匯出
+          const sortedNums = Object.keys(a.statuses).map(Number).sort((x, y) => x - y);
+
+          sortedNums.forEach(num => {
+            const st = getNormStatus(a.statuses[num]);
+            if (st.isEmpty) return; // 略過空號不列入報表
+
+            let colStatus = '';
+            if (st.collection === 'submitted') colStatus = '已交';
+            else if (st.collection === 'unsubmitted') colStatus = '缺交';
+            else if (st.collection === 'late') colStatus = '補交';
+
+            let corStatus = '';
+            if (st.correction === 'completed') corStatus = '已完成';
+            else if (st.correction === 'pending') corStatus = '未完成';
+
+            csvContent += `${safeClass},${safeName},${a.date},${num},${colStatus},${corStatus}\n`;
+          });
+        });
+
+        const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `${currentClassName}_作業報表_${new Date().toISOString().slice(0,10)}.csv`;
+        a.click();
+        showToast('📊 CSV 報表已成功下載');
+      };
+
+      const groupedAssignments = currentClassAssignments.reduce((acc, curr) => {
+        const d = curr.date || new Date(curr.id).toISOString().slice(0, 10);
+        if (!acc[d]) acc[d] = [];
+        acc[d].push({ ...curr, date: d });
+        return acc;
+      }, {});
+      
+      const dates = Object.keys(groupedAssignments).sort((a, b) => b.localeCompare(a));
+
+      // -------------------------------------------------------------
+      // 防護網畫面
+      // -------------------------------------------------------------
+      if (!isReady) {
+        return (
+          <div className="h-screen bg-[#F5F3FF] flex flex-col items-center justify-center space-y-4">
+            <Icon name="settings" size={48} className="text-violet-500 animate-spin-slow" />
+            <p className="text-violet-600 font-black text-xl tracking-widest animate-pulse">系統啟動中...</p>
+          </div>
+        );
+      }
+
+      return (
+        <div className="h-screen bg-[#F5F3FF] font-sans selection:bg-violet-200 flex flex-col overflow-hidden relative">
+          
+          {/* 隱藏的檔案上傳元件，綁定 Ref 以供各處呼叫 */}
+          <input 
+            type="file" 
+            ref={fileInputRef} 
+            className="hidden" 
+            accept=".json" 
+            onChange={handleImportJSON} 
+          />
+
+          {/* 新增班級 Modal */}
+          {isAddingClass && (
+            <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-sm z-[80] flex items-center justify-center p-4 animate-in fade-in duration-200">
+              <div className="bg-white rounded-[2rem] p-6 md:p-8 max-w-sm w-full shadow-2xl border-4 border-violet-100 animate-in zoom-in-95 duration-200">
+                <h3 className="text-2xl font-black text-center text-slate-800 mb-4 flex items-center justify-center gap-2">
+                  <Icon name="users" className="text-violet-500" /> 新增班級
+                </h3>
+                <input 
+                  autoFocus
+                  type="text" 
+                  className="w-full p-4 border-2 border-violet-100 rounded-2xl outline-none focus:border-violet-400 font-bold transition-all bg-violet-50/30 text-lg mb-6" 
+                  placeholder="例如：三年甲班、601班..." 
+                  value={newClassName} 
+                  onChange={e => setNewClassName(e.target.value)}
+                  onKeyDown={e => { 
+                    if(e.key === 'Enter') handleAddClass(); 
+                    if(e.key === 'Escape') { setIsAddingClass(false); setNewClassName(''); } 
+                  }}
+                />
+                <div className="flex gap-3">
+                  <button onClick={() => { setIsAddingClass(false); setNewClassName(''); }} className="flex-1 py-3.5 rounded-xl font-black text-slate-600 bg-slate-100 hover:bg-slate-200 transition-colors">取消</button>
+                  <button onClick={handleAddClass} className="flex-1 py-3.5 rounded-xl font-black text-white bg-violet-500 hover:bg-violet-600 transition-colors shadow-lg shadow-violet-500/30">建立</button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* 頁首 */}
+          <header className="relative z-50 flex-none bg-violet-400 text-white px-4 md:px-6 pt-10 md:pt-12 pb-3 shadow-md flex flex-col lg:flex-row justify-between items-center gap-3 lg:gap-0">
+            <div className="flex justify-between items-center w-full lg:w-auto">
+              <div className="flex items-center gap-2 group">
+                <Icon name="heart" className="w-5 h-5 fill-violet-100 text-violet-100 hidden sm:block" />
+                <h1 className="text-base md:text-lg font-black font-['Comic_Sans_MS',sans-serif] hidden xl:block">作業小幫手 💜</h1>
+                
+                {/* 班級切換器 */}
+                <div className="relative ml-0 sm:ml-2">
+                  <select
+                    className="appearance-none bg-white/20 hover:bg-white/30 text-white border border-white/30 font-black px-4 py-1.5 md:py-2 pr-8 rounded-full outline-none transition-colors shadow-sm text-sm md:text-base cursor-pointer"
+                    value={activeClassId}
+                    onChange={(e) => {
+                      if (e.target.value === 'ADD_NEW') {
+                        setIsAddingClass(true);
+                      } else {
+                        setActiveClassId(e.target.value);
+                        setActiveDate(null);
+                        setView('setup');
+                      }
+                    }}
+                  >
+                    {classes.map(c => <option key={c.id} value={c.id} className="text-slate-800 font-bold">{c.name}</option>)}
+                    <option disabled>──────────</option>
+                    <option value="ADD_NEW" className="text-violet-600 font-black">➕ 新增班級...</option>
+                  </select>
+                  <div className="absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none text-white/80 text-xs">▼</div>
+                </div>
+
+              </div>
+              <div className="md:hidden bg-white px-3 py-0.5 rounded-full border-2 border-violet-300 flex items-center gap-1.5 shadow-inner">
+                <Icon name="clock" className="w-4 h-4 text-violet-500" />
+                <span className="text-xl font-mono font-black text-violet-600 tracking-tighter leading-none">{formatClock(now)}</span>
+              </div>
+            </div>
+            
+            {/* 右側按鈕區域：包含報表切換與匯入/匯出功能 */}
+            <div className="flex items-center gap-2 flex-wrap justify-center lg:justify-end w-full lg:w-auto">
+              <div className="flex gap-2 flex-wrap justify-center">
+                {currentClassAssignments.length > 0 && (
+                  <React.Fragment>
+                    <button onClick={() => setView('globalMissing')} className={`flex items-center gap-1 px-3 py-1.5 rounded-full text-xs md:text-sm font-black transition-all shadow-sm active:scale-95 ${view === 'globalMissing' ? 'bg-rose-600 text-white border-2 border-white' : 'bg-rose-500 text-white hover:bg-rose-600 border-2 border-rose-300'}`}>
+                      <Icon name="alert-circle" size={14} strokeWidth={3}/> 缺交總表
+                    </button>
+                    <button onClick={() => setView('globalCorrection')} className={`flex items-center gap-1 px-3 py-1.5 rounded-full text-xs md:text-sm font-black transition-all shadow-sm active:scale-95 ${view === 'globalCorrection' ? 'bg-orange-500 text-white border-2 border-white' : 'bg-orange-400 text-white hover:bg-orange-500 border-2 border-orange-200'}`}>
+                      <Icon name="edit-3" size={14} strokeWidth={3}/> 訂正總表
+                    </button>
+                    <button onClick={() => setView('summary')} className={`flex items-center gap-1 px-3 py-1.5 rounded-full text-xs md:text-sm font-black transition-all shadow-sm active:scale-95 ${view === 'summary' ? 'bg-indigo-600 text-white border-2 border-white' : 'bg-indigo-500 text-white hover:bg-indigo-600 border-2 border-indigo-300'}`}>
+                      <Icon name="list" size={14} strokeWidth={3}/> 總結報表
+                    </button>
+                    <button onClick={handleExportCSV} className="flex items-center gap-1 px-3 py-1.5 rounded-full text-xs md:text-sm font-black bg-teal-500 text-white hover:bg-teal-600 border-2 border-teal-300 transition-all shadow-sm active:scale-95">
+                      <Icon name="file-text" size={14} strokeWidth={3}/> 報表(CSV)
+                    </button>
+                  </React.Fragment>
+                )}
+                
+                {/* 匯入與備份按鈕移至最右側 */}
+                <button onClick={() => fileInputRef.current.click()} className="flex items-center gap-1 px-3 py-1.5 rounded-full text-xs md:text-sm font-black bg-blue-500 text-white hover:bg-blue-600 border-2 border-blue-300 transition-all shadow-sm active:scale-95">
+                  <Icon name="upload" size={14} strokeWidth={3}/> 匯入(JSON)
+                </button>
+                {(assignments.length > 0 || classes.length > 1) && (
+                  <button onClick={handleExportJSON} className="flex items-center gap-1 px-3 py-1.5 rounded-full text-xs md:text-sm font-black bg-emerald-500 text-white hover:bg-emerald-600 border-2 border-emerald-300 transition-all shadow-sm active:scale-95">
+                    <Icon name="download" size={14} strokeWidth={3}/> 備份(JSON)
+                  </button>
+                )}
+              </div>
+              <div className="hidden md:flex bg-white px-4 py-0.5 rounded-full border-2 border-violet-300 items-center gap-2 shadow-inner ml-2">
+                <Icon name="clock" className="w-5 h-5 text-violet-500" />
+                <span className="text-3xl font-mono font-black text-violet-600 tracking-tighter leading-none">{formatClock(now)}</span>
+              </div>
+            </div>
+          </header>
+          
+          {/* 分頁列 */}
+          {currentClassAssignments.length > 0 && (
+            <div className="relative z-40 flex-none flex gap-1.5 px-4 mt-2 overflow-x-auto violet-scrollbar items-end border-b-2 border-violet-200/50 pb-1">
+              {dates.map(date => (
+                <div 
+                  key={date}
+                  onClick={() => { setActiveDate(date); setView('dashboard'); }}
+                  className={`flex items-center gap-2 px-5 py-2 rounded-t-2xl font-black text-lg md:text-xl cursor-pointer transition-all border-t-2 border-x-2 ${activeDate === date && view === 'dashboard' ? 'bg-white text-violet-600 border-violet-300 shadow-sm z-10 py-3' : 'bg-violet-100 text-violet-400 border-violet-100 opacity-80 hover:bg-violet-200'}`}
+                >
+                  <Icon name="calendar" size={18} strokeWidth={3}/>
+                  <span className="whitespace-nowrap">{formatTabDate(date)}</span>
+                  <span className={`text-xs px-2 py-0.5 rounded-full flex items-center justify-center ${activeDate === date && view === 'dashboard' ? 'bg-violet-100 text-violet-600' : 'bg-white/50 text-violet-400'}`}>
+                    {groupedAssignments[date].length}
+                  </span>
+                </div>
+              ))}
+              
+              <button onClick={() => setView('setup')} className={`flex items-center gap-1.5 px-5 py-2 rounded-t-2xl text-lg md:text-xl font-black transition-colors mb-[2px] ${view === 'setup' ? 'bg-amber-100 text-amber-600 border-t-2 border-x-2 border-amber-300 py-3 z-10' : 'bg-amber-50 text-amber-500 border-t-2 border-x-2 border-amber-200 hover:bg-amber-100'}`}>
+                <Icon name="plus" size={22} strokeWidth={3}/> 新增
+              </button>
+            </div>
+          )}
+
+          <main className="flex-1 overflow-hidden p-1.5 md:p-2 relative z-10">
+            
+            {/* ========================================================= */}
+            {/* 新增作業頁面 */}
+            {/* ========================================================= */}
+            {view === 'setup' && (
+              <div className="w-full h-full p-6 md:p-8 bg-white border-2 md:border-4 border-violet-200 rounded-2xl md:rounded-3xl shadow-xl animate-in fade-in zoom-in duration-300 overflow-y-auto violet-scrollbar">
+                <h2 className="text-2xl font-black mb-4 text-violet-600 flex items-center gap-2"><Icon name="settings" className="animate-spin-slow" /> 建立新任務</h2>
+                
+                {/* 提示訊息 */}
+                <div className="mb-6 p-3.5 bg-amber-50 border-2 border-amber-200 rounded-xl flex items-start gap-2.5 text-amber-700 shadow-sm">
+                  <Icon name="alert-circle" className="w-5 h-5 flex-shrink-0 mt-0.5" strokeWidth={2.5} />
+                  <p className="text-sm md:text-base font-bold leading-relaxed">
+                    關閉網頁將重置資料。為妥善保留，請務必使用右上方的「備份(JSON)」匯出功能，後續再點擊「匯入(JSON)」即可無縫恢復。<br/>
+                    為確保最佳視覺呈現與使用體驗，建議以「全螢幕」模式瀏覽本網頁。
+                  </p>
+                </div>
+
+                <form onSubmit={handleStartAssignment} className="space-y-5">
+                  <div>
+                    <label className="block text-sm font-bold text-violet-700 mb-1 ml-1">作業名稱</label>
+                    <input type="text" required className="w-full p-4 border-2 border-violet-100 rounded-2xl outline-none focus:border-violet-400 font-bold transition-all bg-violet-50/30 text-lg" placeholder="例: L5 國語習作" value={setupData.name} onChange={e => setSetupData({...setupData, name: e.target.value})} />
+                  </div>
+                  
+                  {/* 三欄式排版 */}
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                    <div>
+                      <label className="block text-sm font-bold text-violet-700 mb-1 ml-1">作業日期</label>
+                      <input type="date" required className="w-full p-4 border-2 border-violet-100 rounded-2xl font-bold bg-violet-50/30 outline-none focus:border-violet-400" value={setupData.date} onChange={e => setSetupData({...setupData, date: e.target.value})} />
+                    </div>
+                    <div>
+                      <label className="block text-sm font-bold text-violet-700 mb-1 ml-1">全班號碼上限</label>
+                      <input type="number" required className="w-full p-4 border-2 border-violet-100 rounded-2xl font-bold bg-violet-50/30 outline-none focus:border-violet-400" value={setupData.totalStudents} onChange={e => setSetupData({...setupData, totalStudents: parseInt(e.target.value) || ''})} />
+                    </div>
+                    <div>
+                      <label className="block text-sm font-bold text-violet-700 mb-1 ml-1">目標時間 (選)</label>
+                      <input type="time" className="w-full p-4 border-2 border-violet-100 rounded-2xl font-bold bg-violet-50/30 outline-none focus:border-violet-400" value={setupData.targetTimeStr} onChange={e => setSetupData({...setupData, targetTimeStr: e.target.value})} />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-sm font-bold text-violet-700 mb-1 ml-1">空號號碼 <span className="text-violet-400 font-normal">(選填，請用空格或逗號隔開)</span></label>
+                    <input type="text" className="w-full p-4 border-2 border-violet-100 rounded-2xl font-bold bg-violet-50/30 outline-none focus:border-violet-400" placeholder="例: 3, 17, 24" value={setupData.missingNumbersStr} onChange={e => setSetupData({...setupData, missingNumbersStr: e.target.value})} />
+                  </div>
+                  <div className="flex gap-3 pt-4">
+                    <button type="submit" className="flex-1 bg-violet-500 hover:bg-violet-600 text-white font-black py-4 rounded-2xl shadow-lg shadow-violet-500/30 text-lg transition-all active:scale-95 flex justify-center items-center gap-2">
+                      <Icon name="check" size={20} strokeWidth={3}/> 開始清點
+                    </button>
+                    <button type="button" onClick={() => fileInputRef.current.click()} className="px-6 border-2 border-violet-200 rounded-2xl text-violet-500 font-bold hover:bg-violet-50 transition-all flex justify-center items-center gap-2 active:scale-95">
+                      <Icon name="upload" size={20}/> 快速匯入
+                    </button>
+                  </div>
+                </form>
+              </div>
+            )}
+
+            {/* ========================================================= */}
+            {/* 主控台看板頁面 */}
+            {/* ========================================================= */}
+            {view === 'dashboard' && activeDate && (() => {
+              const dayAssignments = groupedAssignments[activeDate] || [];
+              
+              return (
+                <div className="h-full overflow-y-auto violet-scrollbar pb-6 grid grid-cols-1 lg:grid-cols-2 gap-4 md:gap-6 items-start content-start animate-in fade-in duration-300">
+                  {dayAssignments.map(currentAssignment => {
+                    const activeEntries = Object.entries(currentAssignment.statuses)
+                      .map(([num, status]) => ({ num, normSt: getNormStatus(status) }))
+                      .filter(({ normSt }) => !normSt.isEmpty);
+                    
+                    const submittedCount = activeEntries.filter(({ normSt }) => normSt.collection === 'submitted').length;
+                    const unsubmittedCount = activeEntries.filter(({ normSt }) => normSt.collection === 'unsubmitted').length;
+                    const lateCount = activeEntries.filter(({ normSt }) => normSt.collection === 'late').length;
+                    const pendingCount = activeEntries.filter(({ normSt }) => normSt.correction === 'pending').length;
+                    const completedCount = activeEntries.filter(({ normSt }) => normSt.correction === 'completed').length;
+
+                    const currentMode = assignmentModes[currentAssignment.id] || 'collection';
+
+                    return (
+                      <div key={currentAssignment.id} className="bg-white rounded-[2rem] border-4 border-violet-100 shadow-sm flex flex-col p-4 md:p-6 hover:border-violet-200 transition-colors">
+                        
+                        {/* 作業卡片頂部控制區 */}
+                        <div className="flex flex-col gap-2 md:gap-3 border-b-2 border-violet-50 pb-3 mb-3">
+                          
+                          {/* 上排：標題 與 計時器 */}
+                          <div className="flex items-start justify-between w-full">
+                            <div className="flex items-center gap-2 group">
+                              {editingTitleId === currentAssignment.id ? (
+                                <input
+                                  type="text"
+                                  autoFocus
+                                  className="text-2xl md:text-3xl font-black text-slate-800 leading-none border-b-2 border-violet-400 outline-none bg-transparent w-full focus:ring-0 px-1 py-0.5"
+                                  value={editTitleValue}
+                                  onChange={(e) => setEditTitleValue(e.target.value)}
+                                  onBlur={() => handleUpdateTitle(currentAssignment.id)}
+                                  onKeyDown={(e) => {
+                                    if (e.key === 'Enter') handleUpdateTitle(currentAssignment.id);
+                                    if (e.key === 'Escape') setEditingTitleId(null);
+                                  }}
+                                />
+                              ) : (
+                                <React.Fragment>
+                                  <h2 
+                                    className="text-2xl md:text-3xl font-black text-slate-800 leading-none cursor-pointer hover:text-violet-600 transition-colors"
+                                    onClick={() => {
+                                      setEditingTitleId(currentAssignment.id);
+                                      setEditTitleValue(currentAssignment.name);
+                                    }}
+                                    title="點擊修改作業名稱"
+                                  >
+                                    {currentAssignment.name}
+                                  </h2>
+                                  <button 
+                                    onClick={() => {
+                                      setEditingTitleId(currentAssignment.id);
+                                      setEditTitleValue(currentAssignment.name);
+                                    }}
+                                    className="text-slate-300 opacity-0 group-hover:opacity-100 hover:text-violet-500 transition-all ml-1"
+                                    title="修改名稱"
+                                  >
+                                    <Icon name="edit-3" size={18} strokeWidth={3} />
+                                  </button>
+                                </React.Fragment>
+                              )}
+                            </div>
+
+                            {currentAssignment.targetTimestamp && (
+                              <div className={`flex items-center gap-1.5 md:gap-2 px-3 py-1 md:py-1.5 rounded-xl border-2 transition-all shadow-inner ${Math.floor((currentAssignment.targetTimestamp - now.getTime()) / 1000) <= 0 ? 'bg-rose-50 border-rose-400 animate-pulse' : 'bg-amber-50 border-amber-200'}`}>
+                                <div className="hidden sm:flex items-baseline gap-1 text-amber-700">
+                                  <span className="text-xs font-black">🎯</span>
+                                  <span className="font-mono text-lg md:text-xl font-black tracking-tighter leading-none">{currentAssignment.targetTimeStr}</span>
+                                </div>
+                                <div className="hidden sm:block w-0.5 h-4 md:h-5 bg-amber-300/80 rounded-full"></div>
+                                <div className="flex items-baseline gap-1 text-slate-800">
+                                  <span className="text-xs font-black text-rose-500">⏳</span>
+                                  <span className="font-mono text-lg md:text-xl font-black tabular-nums tracking-tighter leading-none">
+                                    {formatCountdown(Math.max(0, Math.floor((currentAssignment.targetTimestamp - now.getTime()) / 1000)))}
+                                  </span>
+                                </div>
+                              </div>
+                            )}
+                          </div>
+
+                          {/* 下排：統計標籤 與 操作按鈕並排 */}
+                          <div className="flex flex-wrap items-center justify-between gap-3 w-full mt-1">
+                            
+                            {/* 左側：統計標籤 */}
+                            <div className="flex flex-wrap items-center gap-1.5 md:gap-2 text-xs md:text-sm font-black">
+                              {currentMode === 'collection' ? (
+                                <React.Fragment>
+                                  <span className="text-emerald-700 bg-emerald-50 px-2 py-1 rounded-md border border-emerald-100 shadow-sm whitespace-nowrap">已交:{submittedCount}</span>
+                                  <span className="text-rose-600 bg-rose-50 px-2 py-1 rounded-md border border-rose-100 shadow-sm whitespace-nowrap">缺交:{unsubmittedCount}</span>
+                                  <span className="text-blue-600 bg-blue-50 px-2 py-1 rounded-md border border-blue-100 shadow-sm whitespace-nowrap">補交:{lateCount}</span>
+                                  <button 
+                                    onClick={() => markAllAsSubmitted(currentAssignment.id)}
+                                    className="ml-1 flex items-center gap-1 text-xs bg-emerald-500 text-white px-2 py-1 rounded-md hover:bg-emerald-600 transition-all shadow-sm active:scale-95 whitespace-nowrap"
+                                    title="將全班標記為已繳交"
+                                  >
+                                    <Icon name="check" size={14} strokeWidth={4}/> 全數繳交
+                                  </button>
+                                </React.Fragment>
+                              ) : (
+                                <React.Fragment>
+                                  <span className="text-rose-600 bg-rose-50 px-2 py-1 rounded-md border border-rose-100 shadow-sm whitespace-nowrap">未完成:{pendingCount}</span>
+                                  <span className="text-emerald-700 bg-emerald-50 px-2 py-1 rounded-md border border-emerald-100 shadow-sm whitespace-nowrap">已完成:{completedCount}</span>
+                                  <button 
+                                    onClick={() => markAllAsCompleted(currentAssignment.id)}
+                                    className="ml-1 flex items-center gap-1 text-xs bg-emerald-500 text-white px-2 py-1 rounded-md hover:bg-emerald-600 transition-all shadow-sm active:scale-95 whitespace-nowrap"
+                                    title="將全班尚未訂正的同學標記為已完成"
+                                  >
+                                    <Icon name="check" size={14} strokeWidth={4}/> 全數完成
+                                  </button>
+                                </React.Fragment>
+                              )}
+                            </div>
+
+                            {/* 右側：切換按鈕與刪除按鈕 */}
+                            <div className="flex items-center gap-1.5 md:gap-2 flex-shrink-0 ml-auto">
+                              <div className="flex bg-slate-100 p-1 rounded-lg border border-slate-200 shadow-inner flex-shrink-0">
+                                <button 
+                                  onClick={() => setAssignmentModes(prev => ({...prev, [currentAssignment.id]: 'collection'}))} 
+                                  className={`flex items-center justify-center gap-1 px-3 py-1.5 rounded-md font-black text-xs md:text-sm transition-all duration-300 ${currentMode === 'collection' ? 'bg-violet-600 text-white shadow-md scale-[1.02]' : 'text-slate-400 hover:text-violet-600 hover:bg-slate-200/50'}`}
+                                >
+                                  <Icon name="package" size={14} strokeWidth={2.5}/> 收件
+                                </button>
+                                <button 
+                                  onClick={() => setAssignmentModes(prev => ({...prev, [currentAssignment.id]: 'correction'}))} 
+                                  className={`flex items-center justify-center gap-1 px-3 py-1.5 rounded-md font-black text-xs md:text-sm transition-all duration-300 ${currentMode === 'correction' ? 'bg-violet-600 text-white shadow-md scale-[1.02]' : 'text-slate-400 hover:text-violet-600 hover:bg-slate-200/50'}`}
+                                >
+                                  <Icon name="edit-3" size={14} strokeWidth={2.5}/> 訂正
+                                </button>
+                              </div>
+
+                              <button 
+                                onClick={() => setDeleteConfirmId(currentAssignment.id)} 
+                                className="p-1.5 md:p-2 text-rose-300 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors shadow-sm bg-white border border-rose-100 flex-shrink-0"
+                                title="刪除此項作業"
+                              >
+                                <Icon name="trash-2" size={16} strokeWidth={2.5}/>
+                              </button>
+                            </div>
+
+                          </div>
+                        </div>
+
+                        {/* 號碼矩陣 */}
+                        <div className="bg-slate-50 p-3 md:p-4 rounded-2xl border-2 border-slate-100 shadow-inner">
+                          <div className="grid grid-cols-10 gap-1.5 md:gap-2 w-full max-w-7xl mx-auto">
+                            {Object.entries(currentAssignment.statuses).map(([numStr, status]) => {
+                              const num = parseInt(numStr, 10);
+                              const normSt = getNormStatus(status);
+                              
+                              let boxStyle = "relative aspect-square flex items-center justify-center rounded-xl md:rounded-2xl text-lg sm:text-xl lg:text-2xl 2xl:text-3xl font-black transition-all duration-200 cursor-pointer select-none border-b-[3px] hover:scale-[1.02] active:scale-95 ";
+                              let icon = null;
+
+                              if (normSt.isEmpty) {
+                                boxStyle = "relative aspect-square flex items-center justify-center rounded-xl md:rounded-2xl text-lg sm:text-xl lg:text-2xl 2xl:text-3xl font-black transition-all bg-slate-100 text-slate-300 border-slate-200 border-dashed border-2 cursor-not-allowed opacity-50";
+                              } else {
+                                if (currentMode === 'collection') {
+                                  if (normSt.collection === 'submitted') {
+                                    boxStyle += "bg-emerald-400 text-white border-emerald-600 shadow-sm active:border-b-0 hover:brightness-105";
+                                    icon = <Icon name="check" size={12} className="text-emerald-500" strokeWidth={4}/>;
+                                  } else if (normSt.collection === 'unsubmitted') {
+                                    boxStyle += "bg-rose-500 text-white border-rose-700 shadow-sm active:border-b-0 hover:brightness-105";
+                                    icon = <Icon name="x" size={12} className="text-rose-500" strokeWidth={4}/>;
+                                  } else if (normSt.collection === 'late') {
+                                    boxStyle += "bg-blue-400 text-white border-blue-600 shadow-sm active:border-b-0 hover:brightness-105";
+                                    icon = <span className="text-[10px] md:text-xs text-blue-600 font-black leading-none">補</span>;
+                                  }
+                                } else {
+                                  if (normSt.correction === 'completed') {
+                                    boxStyle += "bg-emerald-500 text-white border-emerald-700 shadow-sm active:border-b-0 hover:brightness-105";
+                                    icon = <Icon name="star" size={12} className="text-emerald-500" fill="currentColor"/>;
+                                  } else {
+                                    boxStyle += "bg-rose-400 text-white border-rose-600 shadow-sm active:border-b-0 hover:brightness-105";
+                                    icon = <Icon name="edit-3" size={12} className="text-rose-500" strokeWidth={3}/>;
+                                  }
+                                }
+                              }
+
+                              return (
+                                <div key={num} onClick={() => toggleStudentStatus(currentAssignment.id, num)} className={boxStyle}>
+                                  {num}
+                                  {/* 角標 */}
+                                  {!normSt.isEmpty && (
+                                    <div className={`absolute -top-1.5 -right-1.5 md:-top-2 md:-right-2 rounded-full bg-white p-0.5 md:p-1 shadow-md border flex items-center justify-center z-10 ${currentMode === 'collection' && normSt.collection === 'unsubmitted' ? 'border-rose-200' : ''}`}>
+                                      {icon}
+                                    </div>
+                                  )}
+                                  {/* 文字標籤 */}
+                                  {!normSt.isEmpty && currentMode === 'correction' && normSt.collection === 'unsubmitted' && (
+                                    <div className="absolute -bottom-1.5 -left-1.5 md:-bottom-2 md:-left-2 bg-white/95 text-rose-600 text-[8px] md:text-[10px] font-black px-1 md:px-1.5 py-0.5 rounded border border-rose-200 shadow-sm z-10">
+                                      缺交
+                                    </div>
+                                  )}
+                                  {!normSt.isEmpty && currentMode === 'correction' && normSt.collection === 'late' && (
+                                    <div className="absolute -bottom-1.5 -left-1.5 md:-bottom-2 md:-left-2 bg-white/95 text-blue-600 text-[8px] md:text-[10px] font-black px-1 md:px-1.5 py-0.5 rounded border border-blue-200 shadow-sm z-10">
+                                      補交
+                                    </div>
+                                  )}
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              );
+            })()}
+
+            {/* ========================================================= */}
+            {/* 全班缺交總表 */}
+            {/* ========================================================= */}
+            {view === 'globalMissing' && (() => {
+              const assignmentsWithMissing = currentClassAssignments.filter(a => {
+                return Object.values(a.statuses).some(s => {
+                  const normSt = getNormStatus(s);
+                  return !normSt.isEmpty && normSt.collection === 'unsubmitted';
+                });
+              });
+
+              const studentMissingRecords = {};
+              if (missingViewMode === 'by-student') {
+                assignmentsWithMissing.forEach(a => {
+                  Object.keys(a.statuses).forEach(numStr => {
+                    const s = getNormStatus(a.statuses[numStr]);
+                    if (!s.isEmpty && s.collection === 'unsubmitted') {
+                      if (!studentMissingRecords[numStr]) studentMissingRecords[numStr] = [];
+                      studentMissingRecords[numStr].push({ id: a.id, name: a.name, date: a.date });
+                    }
+                  });
+                });
+              }
+              const sortedStudentNums = Object.keys(studentMissingRecords).map(Number).sort((x, y) => x - y);
+
+              return (
+                <div className="w-full h-full bg-white rounded-2xl md:rounded-3xl border-4 md:border-8 border-rose-100 flex flex-col shadow-2xl animate-in slide-in-from-bottom duration-500 overflow-hidden">
+                  <div className="bg-white px-6 pt-6 md:px-8 md:pt-8 pb-2 z-10 shadow-sm">
+                    <div className="flex flex-col md:flex-row justify-between items-start md:items-center border-b-4 border-rose-100 pb-3 gap-4">
+                      <div className="flex flex-col gap-2">
+                        <div className="flex flex-wrap items-center gap-4">
+                          <h2 className="text-2xl md:text-3xl font-black text-rose-600 flex items-center gap-3">
+                            <Icon name="alert-circle" className="w-8 h-8"/> 全班缺交總表
+                          </h2>
+                          {assignmentsWithMissing.length > 0 && (
+                            <div className="flex bg-rose-50 p-1 rounded-xl border border-rose-100 shadow-inner">
+                              <button 
+                                onClick={() => setMissingViewMode('by-assignment')} 
+                                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-black text-sm md:text-base transition-all duration-300 ${missingViewMode === 'by-assignment' ? 'bg-white text-rose-600 shadow-md scale-105' : 'text-rose-400 hover:text-rose-600 hover:bg-rose-100/50'}`}
+                              >
+                                <Icon name="list" size={18} strokeWidth={2.5}/> 按作業顯示
+                              </button>
+                              <button 
+                                onClick={() => setMissingViewMode('by-student')} 
+                                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-black text-sm md:text-base transition-all duration-300 ${missingViewMode === 'by-student' ? 'bg-white text-rose-600 shadow-md scale-105' : 'text-rose-400 hover:text-rose-600 hover:bg-rose-100/50'}`}
+                              >
+                                <Icon name="user" size={18} strokeWidth={2.5}/> 按學生顯示
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                        <p className="text-rose-400 font-bold md:ml-11 text-sm">💡 點選下方的缺交號碼或補交按鈕，系統會自動將其轉為「補交」狀態。</p>
+                      </div>
+                      {currentClassAssignments.length > 0 && activeDate && (
+                        <button onClick={() => setView('dashboard')} className="px-5 py-2 md:px-6 bg-slate-100 hover:bg-slate-200 rounded-full text-base md:text-lg font-black text-slate-600 flex items-center gap-2 transition-all active:scale-95 shadow-sm whitespace-nowrap md:self-start">
+                          <Icon name="chevron-left" size={20}/> 返回
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  
+                  <div className="flex-1 overflow-y-auto rose-scrollbar px-6 md:px-8 pb-10 pt-4">
+                    <div className="space-y-4">
+                      {assignmentsWithMissing.length > 0 ? (
+                        missingViewMode === 'by-assignment' ? (
+                          assignmentsWithMissing.map(a => {
+                            const unsubmittedNums = Object.keys(a.statuses).filter(k => {
+                              const s = getNormStatus(a.statuses[k]);
+                              return !s.isEmpty && s.collection === 'unsubmitted';
+                            });
+
+                            return (
+                              <div key={a.id} className="flex flex-col md:flex-row border-2 border-blue-100 rounded-2xl overflow-hidden bg-white shadow-sm hover:border-blue-300 transition-colors">
+                                <div className="bg-blue-500 px-4 py-3 md:w-1/4 lg:w-1/5 flex md:flex-col justify-between md:justify-center items-center md:items-start gap-2 flex-shrink-0">
+                                  <h3 className="text-lg font-black text-white w-full truncate" title={a.name}>📝 {a.name}</h3>
+                                  <div className="flex flex-wrap gap-2">
+                                    <div className="bg-white/20 px-2.5 py-1 rounded-full text-[10px] md:text-xs font-bold text-white border border-white/30 whitespace-nowrap">
+                                      📅 {formatTabDate(a.date)}
+                                    </div>
+                                    <div className="bg-white/20 px-2.5 py-1 rounded-full text-[10px] md:text-xs font-bold text-white border border-white/30 whitespace-nowrap">
+                                      缺交: {unsubmittedNums.length} 名
+                                    </div>
+                                  </div>
+                                </div>
+                                
+                                <div className="flex-1 p-3 md:p-4 flex flex-wrap gap-2.5 items-center bg-blue-50/30">
+                                  {unsubmittedNums.map(num => (
+                                    <button 
+                                      key={num} 
+                                      onClick={() => markAsLate(a.id, num)}
+                                      className="w-12 h-12 md:w-14 md:h-14 bg-rose-500 border-b-4 border-rose-700 rounded-xl flex items-center justify-center font-black text-xl md:text-2xl text-white shadow-sm hover:scale-105 active:scale-95 active:translate-y-1 active:border-b-0 transition-all cursor-pointer group relative"
+                                      title={`點擊將 ${num} 號標記為補交`}
+                                    >
+                                      {num}
+                                      <div className="absolute -top-1.5 -right-1.5 z-10 bg-white rounded-full p-0.5 shadow-sm opacity-0 group-hover:opacity-100 transition-opacity">
+                                        <Icon name="check" size={12} className="text-blue-500" strokeWidth={4}/>
+                                      </div>
+                                    </button>
+                                  ))}
+                                </div>
+                              </div>
+                            );
+                          })
+                        ) : (
+                          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-4">
+                            {sortedStudentNums.map(num => (
+                              <div key={num} className="border-2 border-rose-100 rounded-2xl p-4 md:p-5 bg-white shadow-sm hover:border-rose-300 transition-colors flex flex-col">
+                                <div className="flex items-center gap-4 mb-4 border-b-2 border-rose-50 pb-3">
+                                   <div className="w-14 h-14 bg-rose-500 rounded-xl flex items-center justify-center font-black text-3xl text-white shadow-md">
+                                     {num}
+                                   </div>
+                                   <div className="flex flex-col">
+                                     <span className="text-sm font-black text-rose-400">學生座號</span>
+                                     <span className="text-lg md:text-xl font-black text-slate-700">共缺交 {studentMissingRecords[num].length} 項</span>
+                                   </div>
+                                </div>
+                                <div className="space-y-2 flex-1">
+                                  {studentMissingRecords[num].map(record => (
+                                     <div key={record.id} className="flex items-center justify-between bg-rose-50 p-3 rounded-xl border border-rose-100 group hover:bg-rose-100/50 transition-colors">
+                                       <div className="flex flex-col mr-2 overflow-hidden">
+                                         <span className="text-[10px] md:text-xs text-rose-400 font-bold leading-tight mb-0.5">📅 {formatTabDate(record.date)}</span>
+                                         <span className="text-sm md:text-base font-black text-slate-700 leading-tight truncate" title={record.name}>{record.name}</span>
+                                       </div>
+                                       <button 
+                                         onClick={() => markAsLate(record.id, num)}
+                                         className="flex-shrink-0 px-3 py-2 bg-white border-2 border-rose-200 text-rose-500 rounded-lg text-xs md:text-sm font-black hover:bg-rose-50 hover:border-rose-300 active:scale-95 transition-all flex items-center gap-1.5 shadow-sm group-hover:border-rose-300"
+                                       >
+                                         <Icon name="check" size={16} strokeWidth={4}/> 補交
+                                       </button>
+                                     </div>
+                                  ))}
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        )
+                      ) : (
+                        <div className="text-center py-16 space-y-4">
+                          <div className="inline-flex items-center justify-center w-24 h-24 bg-emerald-50 text-emerald-500 rounded-full mb-4">
+                            <Icon name="star" size={48} fill="currentColor" />
+                          </div>
+                          <h3 className="text-3xl font-black text-emerald-600">太棒了！</h3>
+                          <p className="text-emerald-500/80 font-black text-xl">目前全班沒有任何缺交作業 🎉</p>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              );
+            })()}
+
+            {/* ========================================================= */}
+            {/* 全班訂正總表 */}
+            {/* ========================================================= */}
+            {view === 'globalCorrection' && (() => {
+              const assignmentsWithPending = currentClassAssignments.filter(a => {
+                return Object.values(a.statuses).some(s => {
+                  const normSt = getNormStatus(s);
+                  return !normSt.isEmpty && normSt.correction === 'pending' && normSt.collection !== 'unsubmitted';
+                });
+              });
+
+              const studentPendingRecords = {};
+              if (correctionViewMode === 'by-student') {
+                assignmentsWithPending.forEach(a => {
+                  Object.keys(a.statuses).forEach(numStr => {
+                    const s = getNormStatus(a.statuses[numStr]);
+                    if (!s.isEmpty && s.correction === 'pending' && s.collection !== 'unsubmitted') {
+                      if (!studentPendingRecords[numStr]) studentPendingRecords[numStr] = [];
+                      studentPendingRecords[numStr].push({ id: a.id, name: a.name, date: a.date });
+                    }
+                  });
+                });
+              }
+              const sortedPendingStudentNums = Object.keys(studentPendingRecords).map(Number).sort((x, y) => x - y);
+
+              return (
+                <div className="w-full h-full bg-white rounded-2xl md:rounded-3xl border-4 md:border-8 border-orange-100 flex flex-col shadow-2xl animate-in slide-in-from-bottom duration-500 overflow-hidden">
+                  <div className="bg-white px-6 pt-6 md:px-8 md:pt-8 pb-2 z-10 shadow-sm">
+                    <div className="flex flex-col md:flex-row justify-between items-start md:items-center border-b-4 border-orange-100 pb-3 gap-4">
+                      <div className="flex flex-col gap-2">
+                        <div className="flex flex-wrap items-center gap-4">
+                          <h2 className="text-2xl md:text-3xl font-black text-orange-500 flex items-center gap-3">
+                            <Icon name="edit-3" className="w-8 h-8"/> 全班訂正總表
+                          </h2>
+                          {assignmentsWithPending.length > 0 && (
+                            <div className="flex bg-orange-50 p-1 rounded-xl border border-orange-100 shadow-inner">
+                              <button 
+                                onClick={() => setCorrectionViewMode('by-assignment')} 
+                                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-black text-sm md:text-base transition-all duration-300 ${correctionViewMode === 'by-assignment' ? 'bg-white text-orange-500 shadow-md scale-105' : 'text-orange-400 hover:text-orange-500 hover:bg-orange-100/50'}`}
+                              >
+                                <Icon name="list" size={18} strokeWidth={2.5}/> 按作業顯示
+                              </button>
+                              <button 
+                                onClick={() => setCorrectionViewMode('by-student')} 
+                                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-black text-sm md:text-base transition-all duration-300 ${correctionViewMode === 'by-student' ? 'bg-white text-orange-500 shadow-md scale-105' : 'text-orange-400 hover:text-orange-500 hover:bg-orange-100/50'}`}
+                              >
+                                <Icon name="user" size={18} strokeWidth={2.5}/> 按學生顯示
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                        <p className="text-orange-400 font-bold md:ml-11 text-sm">💡 點選下方的號碼或完成按鈕，系統會自動將其轉為「已完成」狀態。</p>
+                      </div>
+                      {currentClassAssignments.length > 0 && activeDate && (
+                        <button onClick={() => setView('dashboard')} className="px-5 py-2 md:px-6 bg-slate-100 hover:bg-slate-200 rounded-full text-base md:text-lg font-black text-slate-600 flex items-center gap-2 transition-all active:scale-95 shadow-sm whitespace-nowrap md:self-start">
+                          <Icon name="chevron-left" size={20}/> 返回
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  
+                  <div className="flex-1 overflow-y-auto orange-scrollbar px-6 md:px-8 pb-10 pt-4">
+                    <div className="space-y-4">
+                      {assignmentsWithPending.length > 0 ? (
+                        correctionViewMode === 'by-assignment' ? (
+                          assignmentsWithPending.map(a => {
+                            const pendingNums = Object.keys(a.statuses).filter(k => {
+                              const s = getNormStatus(a.statuses[k]);
+                              return !s.isEmpty && s.correction === 'pending' && s.collection !== 'unsubmitted';
+                            });
+
+                            return (
+                              <div key={a.id} className="flex flex-col md:flex-row border-2 border-orange-100 rounded-2xl overflow-hidden bg-white shadow-sm hover:border-orange-300 transition-colors">
+                                <div className="bg-orange-400 px-4 py-3 md:w-1/4 lg:w-1/5 flex md:flex-col justify-between md:justify-center items-center md:items-start gap-2 flex-shrink-0">
+                                  <h3 className="text-lg font-black text-white w-full truncate" title={a.name}>📝 {a.name}</h3>
+                                  <div className="flex flex-wrap gap-2">
+                                    <div className="bg-white/20 px-2.5 py-1 rounded-full text-[10px] md:text-xs font-bold text-white border border-white/30 whitespace-nowrap">
+                                      📅 {formatTabDate(a.date)}
+                                    </div>
+                                    <div className="bg-white/20 px-2.5 py-1 rounded-full text-[10px] md:text-xs font-bold text-white border border-white/30 whitespace-nowrap">
+                                      待訂正: {pendingNums.length} 名
+                                    </div>
+                                  </div>
+                                </div>
+                                
+                                <div className="flex-1 p-3 md:p-4 flex flex-wrap gap-2.5 items-center bg-orange-50/30">
+                                  {pendingNums.map(num => (
+                                    <button 
+                                      key={num} 
+                                      onClick={() => markAsCompleted(a.id, num)}
+                                      className="w-12 h-12 md:w-14 md:h-14 bg-orange-500 border-b-4 border-orange-700 rounded-xl flex items-center justify-center font-black text-xl md:text-2xl text-white shadow-sm hover:scale-105 active:scale-95 active:translate-y-1 active:border-b-0 transition-all cursor-pointer group relative"
+                                      title={`點擊將 ${num} 號標記為已完成`}
+                                    >
+                                      {num}
+                                      <div className="absolute -top-1.5 -right-1.5 z-10 bg-white rounded-full p-0.5 shadow-sm opacity-0 group-hover:opacity-100 transition-opacity">
+                                        <Icon name="star" size={12} className="text-emerald-500" fill="currentColor" strokeWidth={4}/>
+                                      </div>
+                                    </button>
+                                  ))}
+                                </div>
+                              </div>
+                            );
+                          })
+                        ) : (
+                          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-4">
+                            {sortedPendingStudentNums.map(num => (
+                              <div key={num} className="border-2 border-orange-100 rounded-2xl p-4 md:p-5 bg-white shadow-sm hover:border-orange-300 transition-colors flex flex-col">
+                                <div className="flex items-center gap-4 mb-4 border-b-2 border-orange-50 pb-3">
+                                   <div className="w-14 h-14 bg-orange-500 rounded-xl flex items-center justify-center font-black text-3xl text-white shadow-md">
+                                     {num}
+                                   </div>
+                                   <div className="flex flex-col">
+                                     <span className="text-sm font-black text-orange-400">學生座號</span>
+                                     <span className="text-lg md:text-xl font-black text-slate-700">待訂正 {studentPendingRecords[num].length} 項</span>
+                                   </div>
+                                </div>
+                                <div className="space-y-2 flex-1">
+                                  {studentPendingRecords[num].map(record => (
+                                     <div key={record.id} className="flex items-center justify-between bg-orange-50 p-3 rounded-xl border border-orange-100 group hover:bg-orange-100/50 transition-colors">
+                                       <div className="flex flex-col mr-2 overflow-hidden">
+                                         <span className="text-[10px] md:text-xs text-orange-400 font-bold leading-tight mb-0.5">📅 {formatTabDate(record.date)}</span>
+                                         <span className="text-sm md:text-base font-black text-slate-700 leading-tight truncate" title={record.name}>{record.name}</span>
+                                       </div>
+                                       <button 
+                                         onClick={() => markAsCompleted(record.id, num)}
+                                         className="flex-shrink-0 px-3 py-2 bg-white border-2 border-orange-200 text-orange-500 rounded-lg text-xs md:text-sm font-black hover:bg-orange-50 hover:border-orange-300 active:scale-95 transition-all flex items-center gap-1.5 shadow-sm group-hover:border-orange-300"
+                                       >
+                                         <Icon name="star" size={16} strokeWidth={4}/> 完成
+                                       </button>
+                                     </div>
+                                  ))}
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        )
+                      ) : (
+                        <div className="text-center py-16 space-y-4">
+                          <div className="inline-flex items-center justify-center w-24 h-24 bg-emerald-50 text-emerald-500 rounded-full mb-4">
+                            <Icon name="star" size={48} fill="currentColor" />
+                          </div>
+                          <h3 className="text-3xl font-black text-emerald-600">太棒了！</h3>
+                          <p className="text-emerald-500/80 font-black text-xl">目前全班沒有任何需要訂正的作業 🎉</p>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              );
+            })()}
+
+            {/* ========================================================= */}
+            {/* 總結報表頁面 */}
+            {/* ========================================================= */}
+            {view === 'summary' && (
+              <div className="w-full h-full bg-white rounded-2xl md:rounded-3xl border-4 md:border-8 border-violet-100 flex flex-col shadow-2xl animate-in slide-in-from-bottom duration-500 overflow-hidden">
+                <div className="bg-white px-6 pt-6 md:px-8 md:pt-8 pb-4 z-10 shadow-sm">
+                  <div className="flex justify-between items-center border-b-4 border-violet-50 pb-4">
+                    <h2 className="text-2xl md:text-3xl font-black text-violet-700 flex items-center gap-3">
+                      <Icon name="list" className="w-8 h-8"/> 所有作業進度綜合報表
+                    </h2>
+                    {currentClassAssignments.length > 0 && activeDate && (
+                      <button onClick={() => setView('dashboard')} className="px-5 py-2 md:px-6 bg-violet-100 hover:bg-violet-200 rounded-full text-base md:text-lg font-black text-violet-700 flex items-center gap-2 transition-all active:scale-95 shadow-sm whitespace-nowrap">
+                        <Icon name="chevron-left" size={20}/> 返回看板
+                      </button>
+                    )}
+                  </div>
+                </div>
+                
+                <div className="flex-1 overflow-y-auto violet-scrollbar px-6 md:px-8 pb-10 pt-4">
+                  <div className="space-y-8">
+                    {currentClassAssignments.map(a => {
+                      const normStatuses = Object.values(a.statuses).map(getNormStatus);
+                      const activeStudents = normStatuses.filter(s => !s.isEmpty);
+                      const actualCount = activeStudents.length;
+                      
+                      const unsubmitted = Object.keys(a.statuses).filter(k => { const s=getNormStatus(a.statuses[k]); return !s.isEmpty && s.collection === 'unsubmitted'; });
+                      const late = Object.keys(a.statuses).filter(k => { const s=getNormStatus(a.statuses[k]); return !s.isEmpty && s.collection === 'late'; });
+                      const pendingCorrection = Object.keys(a.statuses).filter(k => { const s=getNormStatus(a.statuses[k]); return !s.isEmpty && s.correction === 'pending' && s.collection !== 'unsubmitted'; });
+                      const fullyCompleted = Object.keys(a.statuses).filter(k => { const s=getNormStatus(a.statuses[k]); return !s.isEmpty && s.correction === 'completed'; });
+
+                      return (
+                        <div key={a.id} className="border-4 border-violet-50 rounded-[2rem] p-6 bg-white hover:shadow-lg transition-shadow">
+                          <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-5 bg-violet-400 px-6 py-4 rounded-2xl shadow-sm text-white">
+                            <div className="flex items-center gap-3">
+                              <h3 className="text-2xl font-black">📝 {a.name}</h3>
+                              <span className="bg-white/20 px-3 py-1 rounded-full text-xs font-bold border border-white/30 whitespace-nowrap">📅 {formatTabDate(a.date)}</span>
+                            </div>
+                            <div className="bg-white/20 px-4 py-1.5 rounded-full text-sm font-bold backdrop-blur-sm border border-white/30 self-start md:self-auto whitespace-nowrap">
+                              實際人數: {actualCount} 名
+                            </div>
+                          </div>
+                          
+                          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                            <div className="space-y-4">
+                              <div className="p-5 bg-rose-50 rounded-2xl border-2 border-rose-100 shadow-sm">
+                                <h4 className="text-rose-600 font-black mb-3 flex items-center gap-2 text-lg border-b-2 border-rose-100 pb-2">
+                                  <Icon name="package" size={18}/> 缺交名單 ({unsubmitted.length})
+                                </h4>
+                                <div className="flex flex-wrap gap-2 min-h-[44px]">
+                                  {unsubmitted.map(num => <span key={num} className="w-11 h-11 bg-white border-2 border-rose-200 rounded-xl flex items-center justify-center font-black text-xl text-rose-500 shadow-sm hover:scale-105 transition-transform">{num}</span>)}
+                                  {unsubmitted.length === 0 && <span className="text-rose-400 font-black text-sm my-auto">無人缺交 🎉</span>}
+                                </div>
+                              </div>
+
+                              <div className="p-5 bg-blue-50 rounded-2xl border-2 border-blue-100 shadow-sm">
+                                <h4 className="text-blue-600 font-black mb-3 flex items-center gap-2 text-lg border-b-2 border-blue-100 pb-2">
+                                  <Icon name="clock" size={18}/> 補交名單 ({late.length})
+                                </h4>
+                                <div className="flex flex-wrap gap-2 min-h-[44px]">
+                                  {late.map(num => <span key={num} className="w-11 h-11 bg-white border-2 border-blue-200 rounded-xl flex items-center justify-center font-black text-xl text-blue-500 shadow-sm hover:scale-105 transition-transform">{num}</span>)}
+                                  {late.length === 0 && <span className="text-blue-400 font-black text-sm my-auto">-</span>}
+                                </div>
+                              </div>
+                            </div>
+
+                            <div className="space-y-4">
+                              <div className="p-5 bg-orange-50 rounded-2xl border-2 border-orange-100 shadow-sm">
+                                <h4 className="text-orange-600 font-black mb-3 flex items-center gap-2 text-lg border-b-2 border-orange-100 pb-2">
+                                  <Icon name="edit-3" size={18}/> 尚未訂正 (已交/補交) ({pendingCorrection.length})
+                                </h4>
+                                <div className="flex flex-wrap gap-2 min-h-[44px]">
+                                  {pendingCorrection.map(num => <span key={num} className="w-11 h-11 bg-white border-2 border-orange-200 rounded-xl flex items-center justify-center font-black text-xl text-orange-500 shadow-sm hover:scale-105 transition-transform">{num}</span>)}
+                                  {pendingCorrection.length === 0 && <span className="text-orange-400 font-black text-sm my-auto">皆已訂正完畢 🌟</span>}
+                                </div>
+                              </div>
+                              
+                              <div className="p-5 bg-emerald-50 rounded-2xl border-2 border-emerald-100 shadow-sm">
+                                <h4 className="text-emerald-700 font-black mb-3 flex items-center gap-2 text-lg border-b-2 border-emerald-100 pb-2">
+                                  <Icon name="check" size={18} strokeWidth={3}/> 完全過關 ({fullyCompleted.length})
+                                </h4>
+                                <div className="flex flex-wrap gap-2 min-h-[44px]">
+                                  {fullyCompleted.map(num => <span key={num} className="w-11 h-11 bg-white border-2 border-emerald-200 rounded-xl flex items-center justify-center font-black text-xl text-emerald-600 shadow-sm hover:scale-105 transition-transform">{num}</span>)}
+                                  {fullyCompleted.length === 0 && <span className="text-emerald-400 font-black text-sm my-auto">加油！尚未有人過關</span>}
+                                </div>
+                              </div>
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                    {currentClassAssignments.length === 0 && (
+                      <div className="text-center py-32 space-y-4">
+                        <Icon name="alert-circle" className="w-20 h-20 text-violet-100 mx-auto" />
+                        <p className="text-slate-300 font-black text-2xl">目前還沒有建立任何作業任務喔！</p>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </div>
+            )}
+          </main>
+
+          {/* Footer */}
+          <footer className="py-1.5 bg-violet-100 text-center border-t-2 border-violet-200 relative z-10 flex-shrink-0">
+            <p className="text-violet-500 font-black text-xs tracking-[0.2em] flex items-center justify-center gap-2 drop-shadow-sm">
+              <Icon name="star" size={12} fill="currentColor"/> © 2026 鄭念慈 版權所有 <Icon name="heart" size={12} fill="currentColor"/>
+            </p>
+          </footer>
+
+          {/* 訊息 Toast */}
+          {toast && (
+            <div className="fixed bottom-12 left-1/2 -translate-x-1/2 bg-slate-800/95 backdrop-blur-md text-white px-10 py-3 rounded-full z-[60] animate-in slide-in-from-bottom-5 fade-in duration-300 text-base font-black shadow-2xl border-2 border-white/20">
+              {toast}
+            </div>
+          )}
+
+          {/* 刪除確認 Modal */}
+          {deleteConfirmId && (
+            <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-sm z-[70] flex items-center justify-center p-4 animate-in fade-in duration-200">
+              <div className="bg-white rounded-[2rem] p-6 md:p-8 max-w-sm w-full shadow-2xl border-4 border-violet-100 animate-in zoom-in-95 duration-200">
+                <div className="flex justify-center mb-4 text-rose-500">
+                  <Icon name="trash-2" size={56} strokeWidth={1.5} className="bg-rose-50 p-3 rounded-full" />
+                </div>
+                <h3 className="text-2xl font-black text-center text-slate-800 mb-2">確定要刪除嗎？</h3>
+                <p className="text-center text-slate-500 font-bold mb-8">
+                  即將刪除「<span className="text-violet-600">{assignments.find(a => a.id === deleteConfirmId)?.name}</span>」<br/>
+                  刪除後紀錄將無法復原。
+                </p>
+                <div className="flex gap-3">
+                  <button onClick={() => setDeleteConfirmId(null)} className="flex-1 py-3.5 rounded-xl font-black text-slate-600 bg-slate-100 hover:bg-slate-200 transition-colors active:scale-95">
+                    取消
+                  </button>
+                  <button onClick={confirmDeleteAssignment} className="flex-1 py-3.5 rounded-xl font-black text-white bg-rose-500 hover:bg-rose-600 transition-colors shadow-lg shadow-rose-500/30 active:scale-95 flex items-center justify-center gap-2">
+                    確定刪除
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* 自動刪除確認 Modal (全數完成時跳出) */}
+          {autoDeletePromptId && (
+            <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-sm z-[70] flex items-center justify-center p-4 animate-in fade-in duration-200">
+              <div className="bg-white rounded-[2rem] p-6 md:p-8 max-w-sm w-full shadow-2xl border-4 border-emerald-100 animate-in zoom-in-95 duration-200">
+                <div className="flex justify-center mb-4 text-emerald-500">
+                  <Icon name="star" size={56} fill="currentColor" className="bg-emerald-50 p-3 rounded-full" />
+                </div>
+                <h3 className="text-2xl font-black text-center text-slate-800 mb-2">全班過關！🎉</h3>
+                <p className="text-center text-slate-500 font-bold mb-8">
+                  「<span className="text-emerald-600">{assignments.find(a => a.id === autoDeletePromptId)?.name}</span>」已全數訂正完成。<br/>
+                  請問是否要將此作業從列表中刪除？
+                </p>
+                <div className="flex gap-3">
+                  <button onClick={() => setAutoDeletePromptId(null)} className="flex-1 py-3.5 rounded-xl font-black text-slate-600 bg-slate-100 hover:bg-slate-200 transition-colors active:scale-95">
+                    保留紀錄
+                  </button>
+                  <button onClick={() => {
+                    const deletedAssignment = assignments.find(a => a.id === autoDeletePromptId);
+                    const updated = assignments.filter(a => a.id !== autoDeletePromptId);
+                    setAssignments(updated);
+                    
+                    const updatedCurrentClassAssignments = updated.filter(a => (a.classId || 'default') === activeClassId);
+                    const remainingOnDate = updatedCurrentClassAssignments.filter(a => a.date === deletedAssignment.date);
+
+                    if (updatedCurrentClassAssignments.length > 0) {
+                      if (remainingOnDate.length === 0) {
+                        setActiveDate(updatedCurrentClassAssignments[updatedCurrentClassAssignments.length - 1].date);
+                      }
+                      if (view !== 'globalMissing' && view !== 'globalCorrection' && view !== 'summary') {
+                        setView('dashboard');
+                      }
+                    } else {
+                      setView('setup');
+                      setActiveDate(null);
+                    }
+                    setAutoDeletePromptId(null);
+                    showToast('✨ 作業已圓滿完成並刪除');
+                  }} className="flex-1 py-3.5 rounded-xl font-black text-white bg-emerald-500 hover:bg-emerald-600 transition-colors shadow-lg shadow-emerald-500/30 active:scale-95 flex items-center justify-center gap-2">
+                    確定刪除
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
+        </div>
+      );
+    }
+
+    const root = ReactDOM.createRoot(document.getElementById('root'));
+    root.render(<App />);
+  </script>
+</body>
+</html>
