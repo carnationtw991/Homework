@@ -78,19 +78,55 @@
       // --- 系統啟動防護網 ---
       const [isReady, setIsReady] = useState(false);
 
-      // --- 狀態初始化 ---
-      const [classes, setClasses] = useState([{ id: 'default', name: '預設班級' }]);
-      const [activeClassId, setActiveClassId] = useState('default');
+      // --- 狀態初始化 (加入 LocalStorage 記憶體功能) ---
+      const [classes, setClasses] = useState(() => {
+        try {
+          const saved = localStorage.getItem('hwTracker_classes');
+          if (saved) return JSON.parse(saved);
+        } catch (e) { console.error('載入班級資料失敗', e); }
+        return [{ id: 'default', name: '預設班級' }];
+      });
+      
+      const [activeClassId, setActiveClassId] = useState(() => {
+        return localStorage.getItem('hwTracker_activeClassId') || 'default';
+      });
+
       const [isAddingClass, setIsAddingClass] = useState(false);
       const [newClassName, setNewClassName] = useState('');
 
-      const [assignments, setAssignments] = useState([]);
-      const [activeDate, setActiveDate] = useState(null);
-      const [view, setView] = useState('setup');
+      const [assignments, setAssignments] = useState(() => {
+        try {
+          const saved = localStorage.getItem('hwTracker_assignments');
+          if (saved) return JSON.parse(saved);
+        } catch (e) { console.error('載入作業資料失敗', e); }
+        return [];
+      });
 
-      const [missingViewMode, setMissingViewMode] = useState('by-assignment');
-      const [correctionViewMode, setCorrectionViewMode] = useState('by-assignment');
-      const [assignmentModes, setAssignmentModes] = useState({});
+      const [activeDate, setActiveDate] = useState(() => {
+        return localStorage.getItem('hwTracker_activeDate') || null;
+      });
+
+      const [view, setView] = useState(() => {
+        return localStorage.getItem('hwTracker_view') || 'setup';
+      });
+
+      const [missingViewMode, setMissingViewMode] = useState(() => {
+        return localStorage.getItem('hwTracker_missingMode') || 'by-assignment';
+      });
+
+      const [correctionViewMode, setCorrectionViewMode] = useState(() => {
+        return localStorage.getItem('hwTracker_correctMode') || 'by-assignment';
+      });
+
+      const [assignmentModes, setAssignmentModes] = useState(() => {
+        try {
+          const saved = localStorage.getItem('hwTracker_assignmentModes');
+          if (saved) return JSON.parse(saved);
+        } catch (e) {}
+        return {};
+      });
+
+      // 以下為暫時狀態，不需要寫入 LocalStorage
       const [deleteConfirmId, setDeleteConfirmId] = useState(null);
       const [editingTitleId, setEditingTitleId] = useState(null);
       const [editTitleValue, setEditTitleValue] = useState('');
@@ -113,12 +149,26 @@
       const currentClassAssignments = assignments.filter(a => (a.classId || 'default') === activeClassId);
 
       // --- Effects ---
+      // 系統啟動緩衝，確保環境準備完畢
       useEffect(() => {
         const initTimer = setTimeout(() => {
           setIsReady(true);
         }, 300);
         return () => clearTimeout(initTimer);
       }, []);
+
+      // 綁定 LocalStorage 自動儲存
+      useEffect(() => { localStorage.setItem('hwTracker_classes', JSON.stringify(classes)); }, [classes]);
+      useEffect(() => { localStorage.setItem('hwTracker_activeClassId', activeClassId); }, [activeClassId]);
+      useEffect(() => { localStorage.setItem('hwTracker_assignments', JSON.stringify(assignments)); }, [assignments]);
+      useEffect(() => { 
+        if (activeDate) localStorage.setItem('hwTracker_activeDate', activeDate); 
+        else localStorage.removeItem('hwTracker_activeDate');
+      }, [activeDate]);
+      useEffect(() => { localStorage.setItem('hwTracker_view', view); }, [view]);
+      useEffect(() => { localStorage.setItem('hwTracker_missingMode', missingViewMode); }, [missingViewMode]);
+      useEffect(() => { localStorage.setItem('hwTracker_correctMode', correctionViewMode); }, [correctionViewMode]);
+      useEffect(() => { localStorage.setItem('hwTracker_assignmentModes', JSON.stringify(assignmentModes)); }, [assignmentModes]);
 
       useEffect(() => {
         const timer = setInterval(() => setNow(new Date()), 1000);
@@ -663,8 +713,8 @@
                 <div className="mb-6 p-3.5 bg-amber-50 border-2 border-amber-200 rounded-xl flex items-start gap-2.5 text-amber-700 shadow-sm">
                   <Icon name="alert-circle" className="w-5 h-5 flex-shrink-0 mt-0.5" strokeWidth={2.5} />
                   <p className="text-sm md:text-base font-bold leading-relaxed">
-                    關閉網頁將重置資料。為妥善保留，請務必使用右上方的「備份(JSON)」匯出功能，後續再點擊「匯入(JSON)」即可無縫恢復。<br/>
-                    為確保最佳視覺呈現與使用體驗，建議以「全螢幕」模式瀏覽本網頁。
+                    系統已開啟自動記憶功能，關閉網頁資料也不會遺失！<br/>
+                    但為防意外或需跨裝置使用，建議定期使用右上方的「備份(JSON)」匯出紀錄。
                   </p>
                 </div>
 
