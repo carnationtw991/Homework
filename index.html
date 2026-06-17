@@ -14,6 +14,15 @@
   
   <!-- 引入最新版 Babel 轉換器 (用於在瀏覽器中編譯 JSX) -->
   <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+  <script>
+    // 強制設定 Babel 使用 Classic JSX 轉換與關閉模組化，避免產生瀏覽器不支援的 import 語法
+    Babel.registerPreset('app-preset', {
+      presets: [
+        [Babel.availablePresets['env'], { modules: false }],
+        [Babel.availablePresets['react'], { runtime: 'classic' }]
+      ]
+    });
+  </script>
   
   <!-- 引入 Lucide 圖標庫 -->
   <script src="https://unpkg.com/lucide@latest"></script>
@@ -49,29 +58,29 @@
   <div id="root"></div>
 
   <!-- 主程式邏輯 -->
-  <script type="text/babel">
+  <script type="text/babel" data-presets="app-preset">
     const { useState, useEffect, useRef } = React;
 
-    // 定義 Icon 元件包裝器，負責渲染 Lucide 圖標
-    const Icon = ({ name, size = 24, className = '', ...props }) => {
+    // 安全、兼容且不干擾 React 生命週期的 Icon 元件包裝器
+    const Icon = ({ name, size = 24, className = '', strokeWidth = 2, fill = 'none' }) => {
       const iconRef = useRef(null);
       useEffect(() => {
-        if (iconRef.current) {
-          iconRef.current.innerHTML = ''; // 清除舊圖標
-          lucide.createIcons({
-            icons: { [name]: true },
+        if (iconRef.current && window.lucide) {
+          // 在容器內產生暫時標籤，讓 lucide 接管替換，避免破壞 React 的 DOM 結構
+          iconRef.current.innerHTML = `<i data-lucide="${name}"></i>`;
+          window.lucide.createIcons({
+            root: iconRef.current,
             attrs: {
               class: className,
               width: size,
               height: size,
-              ...props
-            },
-            nameAttr: 'data-lucide',
-            root: iconRef.current
+              'stroke-width': strokeWidth,
+              fill: fill
+            }
           });
         }
-      }, [name, size, className, props]);
-      return <span ref={iconRef} data-lucide={name}></span>;
+      }, [name, size, className, strokeWidth, fill]);
+      return <span ref={iconRef} className="inline-flex items-center justify-center"></span>;
     };
 
     function App() {
